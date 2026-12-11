@@ -93,6 +93,20 @@ export function billedLineAmounts(invoice: InvoiceAmounts): Map<number, BilledLi
   return lines;
 }
 
+/** A returned line's credit, excluding the invoice-level TCS, with the total's rounding. */
+export function returnLineCreditAmount(
+  { invoice, item, quantity }: ReturnSelection,
+  line = billedLineAmounts(invoice).get(item.id),
+): number {
+  if (!line || !Number.isFinite(quantity) || quantity <= 0) return 0;
+  const ratio = num(item.quantity) > 0 ? quantity / num(item.quantity) : 0;
+  const taxable = roundMoney(line.taxable * ratio);
+  const tax = num(invoice.igst_amount) > 0
+    ? roundMoney(line.tax * ratio)
+    : 2 * roundMoney((line.tax / 2) * ratio);
+  return roundMoney(taxable + tax);
+}
+
 /**
  * What a return note will credit, TCS included, for lines nothing has been returned
  * from yet. Later returns can differ by a paisa of rounding, and are held to what is
@@ -109,14 +123,7 @@ export function returnPreviewTotal(selections: ReturnSelection[]): number {
     const line = billedByInvoice.get(invoice.id)!.get(item.id);
     if (!line) continue;
 
-    // The share of the line returned; quantities can be fractional (0.5 kg of 0.5 kg is all of it).
-    const ratio = num(item.quantity) > 0 ? quantity / num(item.quantity) : 0;
-    const taxable = roundMoney(line.taxable * ratio);
-    // An intrastate note splits its tax into equal CGST and SGST halves, each rounded.
-    const tax = num(invoice.igst_amount) > 0
-      ? roundMoney(line.tax * ratio)
-      : 2 * roundMoney((line.tax / 2) * ratio);
-    const credit = roundMoney(taxable + tax);
+    const credit = returnLineCreditAmount({ invoice, item, quantity }, line);
     total += credit;
     creditedByInvoice.set(invoice.id, (creditedByInvoice.get(invoice.id) || 0) + credit);
   }

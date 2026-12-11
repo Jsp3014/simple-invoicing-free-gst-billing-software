@@ -19,6 +19,7 @@ import useDebouncedValue from '../hooks/useDebouncedValue';
 import { focusAfterCancelDialog } from '../utils/creditNoteCancelFocus';
 import CreditNotesList from './credit-notes/CreditNotesList';
 import CreditNoteSerialPicker from './credit-notes/CreditNoteSerialPicker';
+import ReturnLineTotal from './credit-notes/ReturnLineTotal';
 import { fetchLedgerById, fetchProductById } from '../features/invoices/api';
 import { useLineProductFetch } from './invoices/lineProducts';
 import { billProductsToFetch, keepFetched, ledgersToFetch, withLedgers, withProducts } from './credit-notes/fetchMissingNames';
@@ -51,7 +52,7 @@ import { backdatedNoteWarning, creditNoteDateChoice as nextCreditNoteDateChoice,
 import { creditNoteInvoiceLabels } from '../utils/creditNoteInvoices';
 import { creditNoteCancelMessage } from '../utils/creditNoteCancelMessage';
 import { creditNoteCreateBlocker } from '../utils/creditNoteCreateBlocker';
-import { billedLineAmounts, returnPreviewTotal } from '../utils/creditNoteAmounts';
+import { billedLineAmounts, returnPreviewTotal, type BilledLine } from '../utils/creditNoteAmounts';
 import { toIsoDate } from '../utils/dateRanges';
 import { exportCreditNotesCsv } from './credit-notes/exports';
 import { numericParam, useDeepLinkScroll } from '../utils/deepLink';
@@ -613,12 +614,12 @@ export default function CreditNotesPage() {
   });
 
   // What each selected line billed, which is the most notes can credit against it.
-  const billedLineTotals = useMemo(() => {
-    const totals = new Map<string, number>();
+  const billedLines = useMemo(() => {
+    const totals = new Map<string, BilledLine>();
     const invoices = new Map(selectedLineItems.map((line) => [line.invoice.id, line.invoice]));
     for (const invoice of invoices.values()) {
       for (const [itemId, line] of billedLineAmounts(invoice)) {
-        totals.set(createQuantityKey(invoice.id, itemId), line.lineTotal);
+        totals.set(createQuantityKey(invoice.id, itemId), line);
       }
     }
     return totals;
@@ -629,11 +630,11 @@ export default function CreditNotesPage() {
   // the field unmarked while the preview total still counted the line.
   const lineError = useCallback((line: (typeof selectedLineItems)[number]): string | null => {
     if (creditNoteType === 'discount') {
-      const billed = billedLineTotals.get(line.quantityKey) ?? line.item.line_total;
+      const billed = billedLines.get(line.quantityKey)?.lineTotal ?? line.item.line_total;
       return creditLineError('discount', discountAmounts[line.quantityKey] ?? '', billed, (n) => formatCurrency(n, currencyCode), { maxDecimals: 2 });
     }
     return creditLineError('quantity', returnLineQuantity(line, returnQuantities, serialTicks), leftToReturn(line.item), String, line.wholeQuantity ? { whole: true } : { maxDecimals: 3 });
-  }, [billedLineTotals, creditNoteType, currencyCode, discountAmounts, returnQuantities, serialTicks]);
+  }, [billedLines, creditNoteType, currencyCode, discountAmounts, returnQuantities, serialTicks]);
 
   const previewTotal = useMemo(() => {
     if (creditNoteType === 'discount') {
@@ -1294,7 +1295,8 @@ export default function CreditNotesPage() {
                       const gstRate = Number(line.item.gst_rate || 0);
                       const taxableSplit = gstRate > 0 ? roundMoney(discountAmount / (1 + (gstRate / 100))) : roundMoney(discountAmount);
                       const taxSplit = roundMoney(discountAmount - taxableSplit);
-                      const billedLineTotal = billedLineTotals.get(line.quantityKey) ?? line.item.line_total;
+                      const billedLine = billedLines.get(line.quantityKey);
+                      const billedLineTotal = billedLine?.lineTotal ?? line.item.line_total;
                       // The inline error shows on blur and on submit (#1089).
                       const error = lineError(line);
                       const errorShown = Boolean(error && (submitAttempted || lineTouched[line.quantityKey]));
@@ -1319,6 +1321,19 @@ export default function CreditNotesPage() {
                             </p>
                           ) : null}
                         </div>
+                        {creditNoteType === 'return' ? (
+                          <ReturnLineTotal
+                            selection={{
+                              invoice: line.invoice,
+                              item: line.item,
+                              quantity: Number(returnLineQuantity(line, returnQuantities, serialTicks) || 0),
+                            }}
+                            billedLineTotal={billedLineTotal}
+                            billedLine={billedLine}
+                            invalid={Boolean(error)}
+                            currencyCode={line.invoice.company_currency_code || currencyCode}
+                          />
+                        ) : (
                         <div className="credit-line__total">
                           <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.85rem' }}>Line total</p>
                           <strong>{formatCurrency(billedLineTotal, line.invoice.company_currency_code || currencyCode)}</strong>
@@ -1328,6 +1343,7 @@ export default function CreditNotesPage() {
                             </p>
                           ) : null}
                         </div>
+                        )}
                         {allReturned ? (
                           <div>
                             <span style={{ display: 'block', marginBottom: '4px' }}>Credit qty</span>
